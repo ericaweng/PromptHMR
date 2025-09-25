@@ -2,6 +2,7 @@ import os
 import cv2
 import torch
 import numpy as np
+import json
 from ultralytics import YOLO
 import supervision as sv
 from collections import defaultdict
@@ -494,6 +495,80 @@ def compute_oks(src_keypoints, src_roi, dst_keypoints, dst_roi):
     e = np.sum(np.exp(-e), axis=1) / e.shape[1]
 
     return e
+
+
+def load_custom_bboxes(bbox_file, num_frames):
+    """
+    Load custom bounding boxes from a file.
+
+    Expected formats:
+    1. JSON file with structure:
+       {
+         "track_1": {
+           "frames": [0, 1, 2, 3, ...],
+           "bboxes": [[x1, y1, x2, y2], [x1, y1, x2, y2], ...]
+         },
+         "track_2": {...}
+       }
+
+    2. Text file with format (one bbox per line):
+       frame_idx track_id x1 y1 x2 y2
+
+    Returns tracks in the same format as detect_track()
+    """
+    if not os.path.exists(bbox_file):
+        raise ValueError(f"Bounding box file {bbox_file} does not exist")
+
+    tracks = defaultdict(lambda: defaultdict(list))
+
+    if bbox_file.endswith('.json'):
+        with open(bbox_file, 'r') as f:
+            bbox_data = json.load(f)
+
+        for track_name, track_data in bbox_data.items():
+            track_id = int(track_name.split('_')[-1]) if '_' in track_name else int(track_name)
+            frames = np.array(track_data['frames'])
+            bboxes = np.array(track_data['bboxes'])
+
+            # Create dummy masks (empty masks for each frame)
+            masks = [np.full((480, 640), False) for _ in range(len(frames))]  # Default size, will be resized if needed
+
+            tracks[track_id]['track_id'] = track_id
+            tracks[track_id]['frames'] = frames
+            tracks[track_id]['bboxes'] = bboxes
+            tracks[track_id]['masks'] = np.stack(masks)
+            tracks[track_id]['detected'] = np.ones(len(frames), dtype=bool)
+
+    else:  # Assume text format
+        with open(bbox_file, 'r') as f:
+            lines = f.readlines()
+
+        for line in lines:
+            parts = line.strip().split()
+            if len(parts) != 6:
+                continue
+
+            frame_idx, track_id, x1, y1, x2, y2 = map(float, parts)
+            frame_idx, track_id = int(frame_idx), int(track_id)
+
+            tracks[track_id]['frames'].append(frame_idx)
+            tracks[track_id]['bboxes'].append([x1, y1, x2, y2])
+
+        # Convert lists to numpy arrays and add missing data
+        for track_id in tracks:
+            frames = np.array(tracks[track_id]['frames'])
+            bboxes = np.array(tracks[track_id]['bboxes'])
+
+            # Create dummy masks
+            masks = [np.full((480, 640), False) for _ in range(len(frames))]
+
+            tracks[track_id]['track_id'] = track_id
+            tracks[track_id]['frames'] = frames
+            tracks[track_id]['bboxes'] = bboxes
+            tracks[track_id]['masks'] = np.stack(masks)
+            tracks[track_id]['detected'] = np.ones(len(frames), dtype=bool)
+
+    return recursive_to_dict(tracks)
 
 
 def interpolate_bboxes(bboxes, frames, masks, fn='linear'):

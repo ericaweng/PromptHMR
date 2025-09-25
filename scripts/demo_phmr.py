@@ -46,6 +46,7 @@ def main(image='data/examples/example_1.jpg', gravity_align=False, detect_conf=0
     keys = ['pose', 'betas', 'transl', 'rotmat', 'vertices', 'body_joints', 'cam_int']
     output = {k:output[k].detach().cpu() for k in keys}
     torch.save(output, f'{savedir}/output.pt')
+    print(f"{savedir=}")
 
     # Render
     verts = output['vertices']

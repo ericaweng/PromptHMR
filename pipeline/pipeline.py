@@ -65,26 +65,46 @@ class Pipeline:
 
 
     def run_detect_track(self, ):
-        if self.cfg.tracker == 'bytetrack':
-            tracks = detect_track(self.images,
-                                  bbox_interp=self.cfg.bbox_interp)
-            masks = segment.segment_subjects(self.images)
+        # Check if custom bounding boxes are provided
+        if hasattr(self.cfg, 'custom_bbox_file') and self.cfg.custom_bbox_file is not None:
+            from .tools import load_custom_bboxes
+            print(f"Loading custom bounding boxes from: {self.cfg.custom_bbox_file}")
+            tracks = load_custom_bboxes(self.cfg.custom_bbox_file, len(self.images))
 
-        elif self.cfg.tracker == 'sam2':
-            tracks, masks = detect_segment_track_sam(
-                self.images, 
-                self.seq_folder, 
-                self.data_dict,
-                debug_masks=False,
-                sam2_type='tiny',
-                detector_type='detectron2',
-                num_max_people=self.cfg.num_max_people,
-                det_thresh=self.cfg.det_thresh,
-                score_thresh=self.cfg.det_score_thresh,
-                height_thresh=self.cfg.det_height_thresh,
-                bbox_interp=self.cfg.bbox_interp
-            )
-            
+            # Create dummy masks for all frames
+            h, w = self.images[0].shape[:2] if isinstance(self.images[0], np.ndarray) else cv2.imread(self.images[0]).shape[:2]
+            masks = np.zeros((len(self.images), h, w), dtype=bool)
+
+            # Update masks to match image dimensions if needed
+            for track_id in tracks:
+                track_data = tracks[track_id]
+                track_masks = []
+                for i, frame_idx in enumerate(track_data['frames']):
+                    mask = np.full((h, w), False, dtype=bool)
+                    track_masks.append(mask)
+                tracks[track_id]['masks'] = np.stack(track_masks)
+        else:
+            # Use original detection methods
+            if self.cfg.tracker == 'bytetrack':
+                tracks = detect_track(self.images,
+                                      bbox_interp=self.cfg.bbox_interp)
+                masks = segment.segment_subjects(self.images)
+
+            elif self.cfg.tracker == 'sam2':
+                tracks, masks = detect_segment_track_sam(
+                    self.images,
+                    self.seq_folder,
+                    self.data_dict,
+                    debug_masks=False,
+                    sam2_type='tiny',
+                    detector_type='detectron2',
+                    num_max_people=self.cfg.num_max_people,
+                    det_thresh=self.cfg.det_thresh,
+                    score_thresh=self.cfg.det_score_thresh,
+                    height_thresh=self.cfg.det_height_thresh,
+                    bbox_interp=self.cfg.bbox_interp
+                )
+
         self.results['masks'] = masks
         self.results['people'] = tracks
         self.results['has_tracks'] = True
@@ -137,7 +157,24 @@ class Pipeline:
                 opt_intr = False
 
         else:
-            if self.cfg.calib is None:
+            # Check for custom camera parameters first
+            if hasattr(self.cfg, 'custom_camera_intrinsics') and self.cfg.custom_camera_intrinsics is not None:
+                # Custom camera intrinsics provided as [fx, fy, cx, cy]
+                cam_int = np.array(self.cfg.custom_camera_intrinsics)
+                opt_intr = False
+                print(f"Using custom camera intrinsics: {cam_int}")
+            elif hasattr(self.cfg, 'custom_focal_length') and self.cfg.custom_focal_length is not None:
+                # Custom focal length provided
+                cam_int = est_calib(self.images)
+                cam_int[0] = self.cfg.custom_focal_length
+                cam_int[1] = self.cfg.custom_focal_length
+                if hasattr(self.cfg, 'custom_principal_point') and self.cfg.custom_principal_point is not None:
+                    cam_int[2:] = self.cfg.custom_principal_point
+                opt_intr = False
+                print(f"Using custom focal length: {self.cfg.custom_focal_length}")
+                if hasattr(self.cfg, 'custom_principal_point') and self.cfg.custom_principal_point is not None:
+                    print(f"Using custom principal point: {self.cfg.custom_principal_point}")
+            elif self.cfg.calib is None:
                 if self.cfg.focal is None and opt_intr == False:
                     try:
                         if self.cfg.calib_method == 'ba':
@@ -277,8 +314,10 @@ class Pipeline:
         return world4d
 
 
-    def __call__(self, input_video, output_folder, static_cam=False, 
-                 save_only_essential=False, max_frame=None):
+    def __call__(self, input_video, output_folder, static_cam=False,
+                 save_only_essential=False, max_frame=None,
+                 camera_intrinsics=None, focal_length=None,
+                 principal_point=None, bbox_file=None):
 
         def cvt_to_numpy(d):
             for k, v in d.items():
@@ -287,12 +326,22 @@ class Pipeline:
                 elif isinstance(v, torch.Tensor):
                     d[k] = v.detach().cpu().numpy()
 
-        images, seq_folder = self.load_frames(input_video, 
+        images, seq_folder = self.load_frames(input_video,
                                               output_folder)
 
         self.images = images[:max_frame]
         self.seq_folder = seq_folder
         self.cfg.seq_folder = seq_folder
+
+        # Store custom parameters in config
+        if camera_intrinsics is not None:
+            self.cfg.custom_camera_intrinsics = camera_intrinsics
+        if focal_length is not None:
+            self.cfg.custom_focal_length = focal_length
+        if principal_point is not None:
+            self.cfg.custom_principal_point = principal_point
+        if bbox_file is not None:
+            self.cfg.custom_bbox_file = bbox_file
 
         if os.path.isfile(f'{seq_folder}/results.pkl'):
             print('Loading available results...')
@@ -368,6 +417,7 @@ class Pipeline:
                 _ = track.pop('prhmr_img_feats', None)
                 
         joblib.dump(self.results, f'{seq_folder}/results.pkl')
+        import ipdb; ipdb.set_trace()
         
         NUM_FRAMES = len(self.images)
         MCS_OUTPUT_PATH = f'{seq_folder}/world4d.mcs'

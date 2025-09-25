@@ -163,6 +163,10 @@ def viser_vis_world4d(images, world4d, faces, init_fps=25, block=False, floor=No
     gui_framerate_options = server.gui.add_button_group(
         "FPS options", ("10", "20", "30", "60")
     )
+    gui_show_body_keypoints = server.gui.add_checkbox("Show Body Keypoints", True)
+    gui_show_hand_keypoints = server.gui.add_checkbox("Show Hand Keypoints", False)
+    gui_show_face_keypoints = server.gui.add_checkbox("Show Face Keypoints", False)
+    gui_show_feet_keypoints = server.gui.add_checkbox("Show Feet Keypoints", False)
 
     # Frame step buttons.
     @gui_next_frame.on_click
@@ -184,6 +188,33 @@ def viser_vis_world4d(images, world4d, faces, init_fps=25, block=False, floor=No
     @gui_framerate_options.on_click
     def _(_) -> None:
         gui_framerate.value = int(gui_framerate_options.value)
+
+    # Store keypoint nodes for visibility toggle
+    body_keypoint_nodes = []
+    hand_keypoint_nodes = []
+    face_keypoint_nodes = []
+    feet_keypoint_nodes = []
+
+    # Toggle keypoint visibility
+    @gui_show_body_keypoints.on_update
+    def _(_) -> None:
+        for kp_node in body_keypoint_nodes:
+            kp_node.visible = gui_show_body_keypoints.value
+
+    @gui_show_hand_keypoints.on_update
+    def _(_) -> None:
+        for kp_node in hand_keypoint_nodes:
+            kp_node.visible = gui_show_hand_keypoints.value
+
+    @gui_show_face_keypoints.on_update
+    def _(_) -> None:
+        for kp_node in face_keypoint_nodes:
+            kp_node.visible = gui_show_face_keypoints.value
+
+    @gui_show_feet_keypoints.on_update
+    def _(_) -> None:
+        for kp_node in feet_keypoint_nodes:
+            kp_node.visible = gui_show_feet_keypoints.value
 
     prev_timestep = gui_timestep.value
 
@@ -214,12 +245,15 @@ def viser_vis_world4d(images, world4d, faces, init_fps=25, block=False, floor=No
         # Add base frame.
         frame_nodes.append(server.scene.add_frame(f"/frames/t{i}", show_axes=False))
 
-        # Place meshes in the frame
+        # Place meshes and keypoints in the frame
         track_id = world4d[i]['track_id']
         if len(track_id) > 0:
             vertices = world4d[i]['vertices']
             vertices = copy.deepcopy(vertices)
-            for tid, verts in zip(track_id, vertices):
+            body_joints = world4d[i].get('body_joints', None)  # Get 3D keypoints if available
+
+            for j, (tid, verts) in enumerate(zip(track_id, vertices)):
+                # Add mesh
                 mesh_nodes.append(
                     server.scene.add_mesh_simple(
                         name=f"/frames/t{i}/human_{tid}",
@@ -230,6 +264,54 @@ def viser_vis_world4d(images, world4d, faces, init_fps=25, block=False, floor=No
                         color=get_color(tid),
                     )
                 )
+
+                # Add different types of 3D keypoints with different colors
+                # Body keypoints (red)
+                if body_joints is not None and j < len(body_joints):
+                    joints_3d = body_joints[j]
+                    kp_node = server.scene.add_point_cloud(
+                        name=f"/frames/t{i}/human_{tid}/body_keypoints",
+                        points=joints_3d,
+                        colors=np.tile([1.0, 0.0, 0.0], (len(joints_3d), 1)),  # Red
+                        point_size=0.025,
+                    )
+                    body_keypoint_nodes.append(kp_node)
+
+                # Hand keypoints (green)
+                hand_joints = world4d[i].get('hand_joints', None)
+                if hand_joints is not None and j < len(hand_joints):
+                    hand_joints_3d = hand_joints[j]
+                    kp_node = server.scene.add_point_cloud(
+                        name=f"/frames/t{i}/human_{tid}/hand_keypoints",
+                        points=hand_joints_3d,
+                        colors=np.tile([0.0, 1.0, 0.0], (len(hand_joints_3d), 1)),  # Green
+                        point_size=0.015,
+                    )
+                    hand_keypoint_nodes.append(kp_node)
+
+                # Face keypoints (blue)
+                face_joints = world4d[i].get('face_joints', None)
+                if face_joints is not None and j < len(face_joints):
+                    face_joints_3d = face_joints[j]
+                    kp_node = server.scene.add_point_cloud(
+                        name=f"/frames/t{i}/human_{tid}/face_keypoints",
+                        points=face_joints_3d,
+                        colors=np.tile([0.0, 0.0, 1.0], (len(face_joints_3d), 1)),  # Blue
+                        point_size=0.02,
+                    )
+                    face_keypoint_nodes.append(kp_node)
+
+                # Feet keypoints (yellow)
+                feet_joints = world4d[i].get('feet_joints', None)
+                if feet_joints is not None and j < len(feet_joints):
+                    feet_joints_3d = feet_joints[j]
+                    kp_node = server.scene.add_point_cloud(
+                        name=f"/frames/t{i}/human_{tid}/feet_keypoints",
+                        points=feet_joints_3d,
+                        colors=np.tile([1.0, 1.0, 0.0], (len(feet_joints_3d), 1)),  # Yellow
+                        point_size=0.02,
+                    )
+                    feet_keypoint_nodes.append(kp_node)
 
         # Place the frustum.
         image = images[i]
@@ -281,6 +363,16 @@ def viser_vis_world4d(images, world4d, faces, init_fps=25, block=False, floor=No
     # Hide all but the current frame.
     for i, frame_node in enumerate(frame_nodes):
         frame_node.visible = i == gui_timestep.value
+
+    # Set initial visibility for keypoints
+    for kp_node in body_keypoint_nodes:
+        kp_node.visible = gui_show_body_keypoints.value
+    for kp_node in hand_keypoint_nodes:
+        kp_node.visible = gui_show_hand_keypoints.value
+    for kp_node in face_keypoint_nodes:
+        kp_node.visible = gui_show_face_keypoints.value
+    for kp_node in feet_keypoint_nodes:
+        kp_node.visible = gui_show_feet_keypoints.value
 
     # Playback update loop.
     prev_timestep = gui_timestep.value

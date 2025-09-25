@@ -1,5 +1,9 @@
 calib: null
 focal: null
+custom_camera_intrinsics: null
+custom_focal_length: null
+custom_principal_point: null
+custom_bbox_file: null
 stride: 1
 tracker: sam2
 kp2d_detector: vitpose
